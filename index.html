@@ -2,6 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gjlknhYceIVE8vVorU/aDclMSMx1O1A0F9I7FaeVsdM='; style-src 'sha256-vlBDz7nYRrecOHdosklBuan/3qs720mS7D8FdoFyuz8='; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>context-engine private — 認可</title>
@@ -13,14 +15,28 @@
   label{display:block;font-weight:600;margin:0 0 .35rem}
   input[type=password]{width:100%;padding:.7rem .8rem;font-size:1rem;border:1px solid #cbd5e1;border-radius:.6rem;box-sizing:border-box}
   button{margin-top:1rem;width:100%;padding:.75rem;font-size:1rem;font-weight:600;border:0;border-radius:.6rem;background:#4f46e5;color:#fff;cursor:pointer}
+  input:disabled,button:disabled{opacity:.5;cursor:not-allowed}
+  dl{margin:0 0 1.5rem;padding:.8rem 1rem;border:1px solid #cbd5e1;border-radius:.6rem}
+  dt{color:#6b7280;font-size:.8rem}
+  dd{margin:0 0 .6rem;font-weight:600;overflow-wrap:anywhere}
+  dd:last-child{margin-bottom:0}
+  .caution{margin:0 0 .5rem;font-size:.9rem}
   .err{color:#dc2626;font-size:.9rem}
   .note{margin-top:1.5rem;color:#6b7280;font-size:.8rem}
 </style>
 </head>
 <body>
 <h1>private コンテキストへのアクセスを許可</h1>
-<p class="sub">iPhone / Mac の Claude をあなたの private コンテキストエンジンに接続します。本人確認のため認可シークレットを入力してください。</p>
-<p id="err" class="err" style="display:none"></p>
+<p class="sub">次の接続先に、あなたの private コンテキストエンジンへのアクセスを許可します。内容を確認してから、認可シークレットを入力してください。</p>
+<dl>
+  <dt>接続先のホスト名</dt>
+  <dd id="view-host">確認できません</dd>
+  <dt>許可する権限</dt>
+  <dd id="view-scope">確認できません</dd>
+  <dt>client ID</dt>
+  <dd id="view-client">確認できません</dd>
+</dl>
+<p id="err" class="err" hidden></p>
 
 <form id="authorize-form" method="POST">
   <input type="hidden" name="response_type">
@@ -32,8 +48,9 @@
   <input type="hidden" name="scope">
   <input type="hidden" name="resource">
   <label for="owner_secret">認可シークレット</label>
-  <input id="owner_secret" name="owner_secret" type="password" autocomplete="current-password" autofocus required>
-  <button type="submit">許可する</button>
+  <p id="caution" class="caution">自分で今、Claudeにコネクタを追加している場合だけ入力してください。ほかの人から届いたリンクでは入力しないでください。</p>
+  <input id="owner_secret" name="owner_secret" type="password" autocomplete="current-password" aria-describedby="caution" required disabled>
+  <button type="submit" disabled>許可する</button>
 </form>
 <p class="note">このページは認可フォームの表示専用です（Supabase Edge Function の既定ドメインは
 GET レスポンスの text/html を text/plain へ書き換えるため、この静的ページに委譲しています。
@@ -55,19 +72,64 @@ GET レスポンスの text/html を text/plain へ書き換えるため、こ�
     if (el) el.value = params.get(name) || '';
   }
 
-  const errMsg = params.get('error_message');
-  if (errMsg) {
-    const errEl = document.getElementById('err');
-    errEl.textContent = errMsg;
-    errEl.style.display = 'block';
+  // Claude のコネクタの戻り先。サーバ側の一覧と同じ値にそろえる。
+  const CLAUDE_REDIRECT_URIS = [
+    'https://claude.ai/api/mcp/auth_callback',
+    'https://claude.com/api/mcp/auth_callback',
+  ];
+
+  const clientId = params.get('client_id') || '';
+  const redirectUri = params.get('redirect_uri') || '';
+  // scope の指定がないとき、サーバは read として扱う。
+  const scope = params.get('scope') || 'read';
+  // サーバが登録時に発行する client ID の形（mcp_ と base64url の22文字）。発行の形を変えたら一緒に直す。
+  const CLIENT_ID_PATTERN = /^mcp_[A-Za-z0-9_-]{22}$/;
+  const validClientId = CLIENT_ID_PATTERN.test(clientId);
+
+  function hostOf(uri) {
+    try {
+      return new URL(uri).hostname;
+    } catch {
+      return '';
+    }
   }
 
-  // 必須パラメータが揃っていなければ送信させない（fail-closed の見た目上の担保。
-  // 実際の検証はサーバ側 validateAuthorizeParams / handleAuthorizePost が行う）。
-  if (!params.get('client_id') || !params.get('redirect_uri') || !params.get('code_challenge')) {
-    form.querySelector('button').disabled = true;
-    document.getElementById('err').textContent = '必要なパラメータが不足しています。認可フローを最初からやり直してください。';
-    document.getElementById('err').style.display = 'block';
+  function show(id, text) {
+    document.getElementById(id).textContent = text || '確認できません';
+  }
+
+  function showError(text) {
+    const errEl = document.getElementById('err');
+    errEl.textContent = text;
+    errEl.hidden = false;
+  }
+
+  show('view-host', hostOf(redirectUri));
+  show('view-scope', scope === 'read' ? 'read（読み取りのみ）' : '');
+  show('view-client', validClientId ? clientId : '');
+
+  // 入力欄とボタンは、このページを単独で開いていて、必要な値がそろい、接続先、client ID、権限が
+  // 受け付ける値のときだけ使えるようにする。
+  // 実際の検証はサーバ側 validateAuthorizeParams / handleAuthorizePost が行う。
+  if (window.top !== window.self) {
+    showError('このページは、ほかのページの中に表示されているため使えません。Claude アプリのコネクタの設定から、接続をやり直してください。');
+  } else if (!clientId || !redirectUri || !params.get('code_challenge')) {
+    showError('必要なパラメータが不足しています。認可フローを最初からやり直してください。');
+  } else if (!CLAUDE_REDIRECT_URIS.includes(redirectUri)) {
+    showError('接続先が Claude のコネクタの URL と一致しないため、許可できません。Claude アプリのコネクタの設定から、接続をやり直してください。');
+  } else if (!validClientId) {
+    showError('client ID の形式が正しくないため、許可できません。Claude アプリのコネクタの設定から、接続をやり直してください。');
+  } else if (scope !== 'read') {
+    showError('読み取り以外の権限が指定されているため、許可できません。Claude アプリのコネクタの設定から、接続をやり直してください。');
+  } else {
+    const secretEl = document.getElementById('owner_secret');
+    secretEl.disabled = false;
+    form.querySelector('button').disabled = false;
+    secretEl.focus();
+    // 案内の文はこのページに書いたものだけを出す。LIMIT_MESSAGE はサーバ側の文とそろえる。
+    const LIMIT_MESSAGE = '入力の回数が上限に達しました。15分ほど待ってからやり直してください。';
+    const errorMessage = params.get('error_message');
+    if (errorMessage) showError(errorMessage === LIMIT_MESSAGE ? LIMIT_MESSAGE : '認可シークレットが違います。');
   }
 </script>
 </body>
