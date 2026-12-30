@@ -13,8 +13,10 @@ Supabase Edge Functions のデフォルトドメイン（`*.supabase.co`）は�
 このリポジトリの `index.html` は GitHub Pages（`text/html` を正しく配信できる）でホストし、
 その表示だけを肩代わりする。**シークレットの検証・PKCE・トークン発行などの実処理は
 一切ここでは行わず、全て Supabase Edge Function 側（サーバ）で完結する**。このページは
-URL クエリパラメータをフォームの hidden input に転記して Edge Function の `/authorize`
-（POST）へそのまま中継するだけの、ロジックを持たない UI シェル。
+URL クエリパラメータをフォームの hidden input に転記して、Edge Function の `/authorize`
+（POST）へ送る。画面には接続先のホスト名、許可する権限、client ID を表示する。
+接続先が `index.html` の `CLAUDE_REDIRECT_URIS` にあるときだけ、入力欄とボタンを使える。
+Claude のコネクタの戻り先が変わったら、この一覧とサーバ側の一覧を一緒に直す。
 
 ## セキュリティ上の位置づけ
 
