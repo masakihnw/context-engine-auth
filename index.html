@@ -112,7 +112,10 @@ GET レスポンスの text/html を text/plain へ書き換えるため、こ�
     secretEl.disabled = false;
     form.querySelector('button').disabled = false;
     secretEl.focus();
-    if (params.get('error_message')) showError('認可シークレットが違います。');
+    // 案内の文はこのページに書いたものだけを出す。LIMIT_MESSAGE はサーバ側の文とそろえる。
+    const LIMIT_MESSAGE = '入力の回数が上限に達しました。15分ほど待ってからやり直してください。';
+    const errorMessage = params.get('error_message');
+    if (errorMessage) showError(errorMessage === LIMIT_MESSAGE ? LIMIT_MESSAGE : '認可シークレットが違います。');
   }
 </script>
 </body>
